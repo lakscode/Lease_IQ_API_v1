@@ -1,5 +1,7 @@
 // PDF abstract report for one lease (pdf-lib, standard fonts). Covers the org header + logo, current terms
 // "as amended", documents/timeline, alerts, opportunities and clauses.
+// The page primitives (Writer, text, heading, kv, org header, footers) are exported for other reports
+// (lib/fund-statement.ts).
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import { ABSTRACT_FIELDS } from './abstract.ts';
 import type { LeaseAlert, TermValue } from './lease-terms.ts';
@@ -32,12 +34,12 @@ export interface ReportInput {
   generatedBy: string | null;
 }
 
-const PAGE_W = 612; // US Letter
-const PAGE_H = 792;
-const MARGIN = 48;
-const CONTENT_W = PAGE_W - MARGIN * 2;
+export const PAGE_W = 612; // US Letter
+export const PAGE_H = 792;
+export const MARGIN = 48;
+export const CONTENT_W = PAGE_W - MARGIN * 2;
 
-const C = {
+export const C = {
   text: rgb(0.06, 0.09, 0.16),
   muted: rgb(0.39, 0.45, 0.55),
   primary: rgb(0.15, 0.39, 0.92),
@@ -65,7 +67,7 @@ export function pdfSafe(value: unknown): string {
   return out;
 }
 
-function fmtMoney(value: unknown, currency: string): string {
+export function fmtMoney(value: unknown, currency: string): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return String(value ?? '');
   try {
@@ -75,7 +77,7 @@ function fmtMoney(value: unknown, currency: string): string {
   }
 }
 
-function fmtDate(value: string | null | undefined): string {
+export function fmtDate(value: string | null | undefined): string {
   if (!value) return '-';
   const [y, m, d] = value.slice(0, 10).split('-').map(Number);
   if (!y || !m || !d) return value;
@@ -86,7 +88,7 @@ function label(code: string): string {
   return code.replace(/_/g, ' ').replace(/^\w/, (ch) => ch.toUpperCase());
 }
 
-interface Writer {
+export interface Writer {
   doc: PDFDocument;
   page: PDFPage;
   y: number;
@@ -95,16 +97,16 @@ interface Writer {
   footer: string;
 }
 
-function newPage(w: Writer): void {
+export function newPage(w: Writer): void {
   w.page = w.doc.addPage([PAGE_W, PAGE_H]);
   w.y = PAGE_H - MARGIN;
 }
 
-function ensure(w: Writer, height: number): void {
+export function ensure(w: Writer, height: number): void {
   if (w.y - height < MARGIN + 20) newPage(w);
 }
 
-function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
+export function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
   const lines: string[] = [];
   for (const para of pdfSafe(text).split('\n')) {
     const words = para.split(/\s+/).filter(Boolean);
@@ -135,7 +137,7 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
   return lines;
 }
 
-function text(w: Writer, value: string, opts: { size?: number; bold?: boolean; color?: ReturnType<typeof rgb>; x?: number; width?: number; gap?: number } = {}): void {
+export function text(w: Writer, value: string, opts: { size?: number; bold?: boolean; color?: ReturnType<typeof rgb>; x?: number; width?: number; gap?: number } = {}): void {
   const size = opts.size ?? 10;
   const font = opts.bold ? w.bold : w.font;
   const x = opts.x ?? MARGIN;
@@ -149,7 +151,7 @@ function text(w: Writer, value: string, opts: { size?: number; bold?: boolean; c
   w.y -= opts.gap ?? 0;
 }
 
-function heading(w: Writer, value: string): void {
+export function heading(w: Writer, value: string): void {
   ensure(w, 40);
   w.y -= 10;
   w.page.drawText(pdfSafe(value), { x: MARGIN, y: w.y - 13, size: 13, font: w.bold, color: C.primary });
@@ -159,7 +161,7 @@ function heading(w: Writer, value: string): void {
 }
 
 /** Two-column key/value row. */
-function kv(w: Writer, key: string, value: string, note?: string): void {
+export function kv(w: Writer, key: string, value: string, note?: string): void {
   const keyW = 170;
   const size = 9.5;
   const lh = size * 1.35;
@@ -186,7 +188,7 @@ function kv(w: Writer, key: string, value: string, note?: string): void {
   w.y = Math.min(y, top - keyLines.length * lh) - 4;
 }
 
-async function fetchLogo(doc: PDFDocument, url: string | null): Promise<PDFImage | null> {
+export async function fetchLogo(doc: PDFDocument, url: string | null): Promise<PDFImage | null> {
   if (!url) return null;
   try {
     const res = await fetch(url);
@@ -209,36 +211,59 @@ function termDisplay(key: string, value: unknown, currency: string): string {
   return String(value);
 }
 
-export async function buildLeaseReport(input: ReportInput): Promise<Uint8Array> {
+/** A new PDF with its first page, standard fonts and a footer line (drawn by drawFooters). */
+export async function createWriter(title: string, footer: string): Promise<Writer> {
   const doc = await PDFDocument.create();
-  doc.setTitle(pdfSafe(`Lease abstract - ${input.lease.tenant_name ?? 'Lease'}`));
+  doc.setTitle(pdfSafe(title));
   doc.setProducer('Lease IQ');
   doc.setCreator('Lease IQ');
-  const w: Writer = {
+  return {
     doc,
     page: doc.addPage([PAGE_W, PAGE_H]),
     y: PAGE_H - MARGIN,
     font: await doc.embedFont(StandardFonts.Helvetica),
     bold: await doc.embedFont(StandardFonts.HelveticaBold),
-    footer: pdfSafe(`${input.org.name} · Lease abstract · Generated ${new Date().toISOString().slice(0, 10)}`),
+    footer: pdfSafe(footer),
   };
+}
 
-  // Header: logo (or brand mark) + org name.
-  const logo = await fetchLogo(doc, input.org.logoUrl);
+/** Organization header at the top of the current page: logo (or brand mark) + org name. */
+export async function drawOrgHeader(w: Writer, org: { name: string; logoUrl: string | null }, logo?: PDFImage | null): Promise<void> {
+  const image = logo === undefined ? await fetchLogo(w.doc, org.logoUrl) : logo;
+  drawHeaderWith(w, org.name, image);
+}
+
+function drawHeaderWith(w: Writer, orgName: string, logo: PDFImage | null): void {
   let headerH = 34;
   if (logo) {
     const scale = Math.min(140 / logo.width, 40 / logo.height, 1);
     const lw = logo.width * scale;
     const lh = logo.height * scale;
     w.page.drawImage(logo, { x: MARGIN, y: w.y - lh, width: lw, height: lh });
-    w.page.drawText(pdfSafe(input.org.name), { x: MARGIN + lw + 12, y: w.y - lh / 2 - 5, size: 13, font: w.bold, color: C.text });
+    w.page.drawText(pdfSafe(orgName), { x: MARGIN + lw + 12, y: w.y - lh / 2 - 5, size: 13, font: w.bold, color: C.text });
     headerH = Math.max(lh, 20);
   } else {
     w.page.drawRectangle({ x: MARGIN, y: w.y - 30, width: 30, height: 30, color: C.primary });
     w.page.drawText('IQ', { x: MARGIN + 7, y: w.y - 20, size: 11, font: w.bold, color: rgb(1, 1, 1) });
-    w.page.drawText(pdfSafe(input.org.name), { x: MARGIN + 40, y: w.y - 20, size: 13, font: w.bold, color: C.text });
+    w.page.drawText(pdfSafe(orgName), { x: MARGIN + 40, y: w.y - 20, size: 13, font: w.bold, color: C.text });
   }
   w.y -= headerH + 18;
+}
+
+/** Footer line and "Page n of m" on every page (call once, after all content). */
+export function drawFooters(w: Writer, pages = w.doc.getPages()): void {
+  pages.forEach((p, i) => {
+    p.drawLine({ start: { x: MARGIN, y: MARGIN }, end: { x: PAGE_W - MARGIN, y: MARGIN }, thickness: 0.5, color: C.border });
+    p.drawText(w.footer, { x: MARGIN, y: MARGIN - 14, size: 7.5, font: w.font, color: C.muted });
+    const num = `Page ${i + 1} of ${pages.length}`;
+    p.drawText(num, { x: PAGE_W - MARGIN - w.font.widthOfTextAtSize(num, 7.5), y: MARGIN - 14, size: 7.5, font: w.font, color: C.muted });
+  });
+}
+
+export async function buildLeaseReport(input: ReportInput): Promise<Uint8Array> {
+  const w = await createWriter(`Lease abstract - ${input.lease.tenant_name ?? 'Lease'}`, `${input.org.name} · Lease abstract · Generated ${new Date().toISOString().slice(0, 10)}`);
+  const doc = w.doc;
+  await drawOrgHeader(w, input.org);
 
   text(w, 'Lease abstract', { size: 9, color: C.muted });
   text(w, input.lease.tenant_name || 'Unnamed lease', { size: 20, bold: true, gap: 2 });
@@ -317,14 +342,7 @@ export async function buildLeaseReport(input: ReportInput): Promise<Uint8Array> 
     w.y -= 3;
   }
 
-  // Footer with page numbers.
-  const pages = doc.getPages();
-  pages.forEach((p, i) => {
-    p.drawLine({ start: { x: MARGIN, y: MARGIN }, end: { x: PAGE_W - MARGIN, y: MARGIN }, thickness: 0.5, color: C.border });
-    p.drawText(w.footer, { x: MARGIN, y: MARGIN - 14, size: 7.5, font: w.font, color: C.muted });
-    const num = `Page ${i + 1} of ${pages.length}`;
-    p.drawText(num, { x: PAGE_W - MARGIN - w.font.widthOfTextAtSize(num, 7.5), y: MARGIN - 14, size: 7.5, font: w.font, color: C.muted });
-  });
+  drawFooters(w);
   if (input.generatedBy) doc.setAuthor(pdfSafe(input.generatedBy));
   return doc.save();
 }

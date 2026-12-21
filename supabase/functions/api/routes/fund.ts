@@ -4,6 +4,7 @@
 //   GET    /funds                            funds with metrics          POST /funds   PATCH/DELETE /funds/:id
 //   GET    /funds/:id                        fund, metrics, capital accounts, commitments, calls, distributions, NAVs, leases
 //   GET    /funds/:id/capital-accounts.csv   (download)
+//   GET    /funds/:id/statements.pdf?quarter=YYYY-Qn[&investor_id=]   quarterly investor statement(s), one PDF
 //   POST   /funds/:id/leases { lease_id }    DELETE /funds/:id/leases/:leaseId
 //   GET    /property-map                     every lease with its fund (fund_id null = unassigned), and the funds
 //   PUT    /property-map { lease_ids, fund_id }   assign leases to a fund (moving them), or fund_id null to unassign
@@ -20,6 +21,10 @@ import {
   bodyId, callStatus, capitalAccounts, fundMetrics, loadFundData, money, oneOf, toNumbers, type Fund, type FundData,
 } from '../lib/fund-accounts.ts';
 import transactions from './fund-transactions.ts';
+import { cashFlows, investorStatement, lastCompletedQuarter, netIrr, parseQuarter, xirr } from '../lib/fund-performance.ts';
+import { buildInvestorStatements } from '../lib/fund-statement.ts';
+import { publicLogoUrl } from '../lib/storage.ts';
+import { logAccess } from '../lib/access-log.ts';
 
 const router = new Hono<AppEnv>();
 router.use('*', withOrg);
@@ -79,8 +84,18 @@ function investorFields(body: Record<string, unknown>, partial: boolean): Record
   return out;
 }
 
+/** Fund metrics plus net IRR (lib/fund-performance.ts). */
+function metricsWithIrr(data: FundData, fundId: string) {
+  return { ...fundMetrics(data, fundId), irr: netIrr(data, fundId, null) };
+}
+
+/** Capital accounts plus each investor's net IRR. */
+function accountsWithIrr(data: FundData, fundId: string) {
+  return capitalAccounts(data, fundId).map((a) => ({ ...a, irr: netIrr(data, fundId, a.investor_id) }));
+}
+
 function fundWithMetrics(data: FundData, fund: Fund) {
-  return { ...fund, metrics: fundMetrics(data, fund.id) };
+  return { ...fund, metrics: metricsWithIrr(data, fund.id) };
 }
 
 async function fundLeases(c: Context<AppEnv>, data: FundData, fundId: string) {
@@ -122,6 +137,8 @@ router.get('/overview', async (c) => {
       uncalled: total('uncalled'), distributed, nav,
       dpi: paidIn > 0 ? Math.round((distributed / paidIn) * 100) / 100 : null,
       tvpi: paidIn > 0 ? Math.round(((distributed + (nav ?? 0)) / paidIn) * 100) / 100 : null,
+      // Net IRR of all funds together: every fund's cash flows, each ending with its own NAV.
+      irr: (() => { const r = xirr(data.funds.flatMap((f) => cashFlows(data, f.id, null))); return r === null ? null : Math.round(r * 10000) / 10000; })(),
     },
     funds,
     open_calls: openCalls,
@@ -151,8 +168,9 @@ router.get('/funds/:id', async (c) => {
   const now = today();
   return c.json({
     fund: row,
-    metrics: fundMetrics(data, fund.id),
-    accounts: capitalAccounts(data, fund.id),
+    metrics: metricsWithIrr(data, fund.id),
+    accounts: accountsWithIrr(data, fund.id),
+    statement_quarter: lastCompletedQuarter(now),
     commitments: data.commitments.filter((x) => x.fund_id === fund.id)
       .map((x) => ({ ...x, investor_name: investors.get(x.investor_id) ?? '—' }))
       .sort((a, b) => b.amount - a.amount),
@@ -180,16 +198,50 @@ router.delete('/funds/:id', requireRole('editor'), async (c) => {
 router.get('/funds/:id/capital-accounts.csv', async (c) => {
   const fund = await getOrgRow<{ id: string; name: string }>(c, 'funds', c.req.param('id'), 'id, name');
   const data = await loadFundData(c.get('orgId'));
-  const rows = capitalAccounts(data, fund.id).map((a) => [
+  const rows = accountsWithIrr(data, fund.id).map((a) => [
     a.investor_name, a.investor_type, a.commitment, a.ownership_pct, a.called, a.paid_in, a.receivable, a.uncalled, a.distributed, a.nav_share,
+    a.irr === null ? '' : Math.round(a.irr * 10000) / 100,
   ]);
-  const csv = toCsv(['Investor', 'Type', 'Commitment', 'Ownership %', 'Called', 'Paid in', 'Receivable', 'Uncalled', 'Distributed', 'NAV share'], rows);
+  const csv = toCsv(['Investor', 'Type', 'Commitment', 'Ownership %', 'Called', 'Paid in', 'Receivable', 'Uncalled', 'Distributed', 'NAV share', 'Net IRR %'], rows);
   const slug = fund.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'fund';
   return new Response(csv, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="capital-accounts-${slug}-${today()}.csv"`,
     },
+  });
+});
+
+// Quarterly investor statements: one investor (investor_id) or every investor with a commitment by the quarter end.
+router.get('/funds/:id/statements.pdf', async (c) => {
+  const fund = await getOrgRow<{ id: string }>(c, 'funds', c.req.param('id'), 'id');
+  const quarter = parseQuarter(c.req.query('quarter') ?? lastCompletedQuarter(today()));
+  if (!quarter) throw badRequest('quarter must look like 2026-Q3');
+  const investorId = str(c.req.query('investor_id'));
+  const orgId = c.get('orgId');
+  const data = await loadFundData(orgId);
+  const row = data.funds.find((f) => f.id === fund.id)!;
+  const investorIds = investorId
+    ? [investorId]
+    : [...new Set(data.commitments.filter((x) => x.fund_id === fund.id && (!x.commitment_date || x.commitment_date <= quarter.end)).map((x) => x.investor_id))];
+  if (investorId && !data.commitments.some((x) => x.fund_id === fund.id && x.investor_id === investorId)) throw new ApiError('not_found', 'This investor has no commitment to the fund');
+  const statements = investorIds
+    .map((id) => investorStatement(data, fund.id, id, quarter.key))
+    .sort((a, b) => a.investor.name.localeCompare(b.investor.name));
+
+  const org = must(await db().from('organizations').select('name, currency, logo_path').eq('id', orgId).single()) as { name: string; currency: string | null; logo_path: string | null };
+  const bytes = await buildInvestorStatements({
+    org: { name: org.name, currency: org.currency || 'USD', logoUrl: publicLogoUrl(org.logo_path) },
+    fund: { name: row.name, strategy: row.strategy, vintage_year: row.vintage_year },
+    statements,
+  });
+  await logAccess({ orgId, userId: c.get('user').id, action: 'download', details: { report: 'investor_statement', fund_id: fund.id, quarter: quarter.key, investors: investorIds.length } });
+  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+  const name = statements.length === 1
+    ? `statement-${slug(row.name)}-${slug(statements[0].investor.name)}-${quarter.key}.pdf`
+    : `statements-${slug(row.name)}-${quarter.key}.pdf`;
+  return new Response(bytes as unknown as BodyInit, {
+    headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${name}"` },
   });
 });
 
