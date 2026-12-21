@@ -11,6 +11,7 @@
     "users:create": "node scripts/create-users.js",
     "deploy:supabase": "node scripts/deploy-supabase.js",
     "seed:demo": "node scripts/seed-demo.ts",
+    "seed:fund": "node scripts/seed-fund-demo.ts",
     "svm:train": "node scripts/svm-train.ts",
     "svm:check": "node scripts/svm-check.ts"
   },

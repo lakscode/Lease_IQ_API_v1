@@ -30,6 +30,7 @@ import clauses from './routes/clauses.ts';
 import fund from './routes/fund.ts';
 import { log } from './lib/log.ts';
 import { recordRequest } from './lib/api-request-log.ts';
+import { rateLimit } from './lib/rate-limit.ts';
 
 /** Paths (relative to /api) that don't require a signed-in user. */
 const PUBLIC_PATHS = [/^\/?$/, /^\/health$/, /^\/status$/, /^\/config$/, /^\/invites\/preview\//, /^\/client-errors$/, /^\/logs(\/api)?$/];
@@ -60,6 +61,9 @@ export function createApp() {
     return authenticate(c, next);
   });
 
+  // Per-user (signed in) or per-IP (public) request limits; tighter on AI, upload and email routes. See lib/rate-limit.ts.
+  api.use('*', rateLimit);
+
   api.route('/', system);
   api.route('/me', me);
   api.route('/orgs', orgs);
@@ -89,7 +93,7 @@ export function createApp() {
       origin: (origin) => (env.corsOrigins.includes(origin) ? origin : null),
       allowHeaders: ['Authorization', 'Content-Type', 'X-Org-Id', 'apikey', 'x-client-info'],
       allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-      exposeHeaders: ['Content-Disposition'],
+      exposeHeaders: ['Content-Disposition', 'Retry-After'],
       maxAge: 600,
     }),
   );

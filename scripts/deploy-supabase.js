@@ -28,7 +28,7 @@ const secrets = {
   STORAGE_BUCKET: process.env.SUPABASE_STORAGE_BUCKET || 'leases',
   MAX_UPLOAD_MB: process.env.MAX_UPLOAD_MB || '50',
 };
-for (const key of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'AI_GATEWAY_API_KEY', 'SENDGRID_API_KEY', 'LOGS_API_TOKEN', 'JIRA_BASE_URL', 'JIRA_EMAIL', 'JIRA_API_TOKEN', 'JIRA_PROJECT_KEY', 'JIRA_ISSUE_TYPES']) {
+for (const key of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'AI_GATEWAY_API_KEY', 'SENDGRID_API_KEY', 'LOGS_API_TOKEN', 'JIRA_BASE_URL', 'JIRA_EMAIL', 'JIRA_API_TOKEN', 'JIRA_PROJECT_KEY', 'JIRA_ISSUE_TYPES', 'RATE_LIMIT', 'RATE_LIMIT_SCALE']) {
   if (process.env[key]) secrets[key] = process.env[key];
 }
 // Accept the Vercel-prefixed name too; the function reads AI_GATEWAY_API_KEY.
