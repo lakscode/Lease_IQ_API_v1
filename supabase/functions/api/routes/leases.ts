@@ -9,6 +9,7 @@ import { ABSTRACT_FIELDS, CLAUSE_TYPES, coerceFieldValue } from '../lib/abstract
 import { LEASE_CLAUSES } from '../lib/lease-clauses.ts';
 import { computeAlerts, noticeByDate, recomputeLease, sortFamily, type FamilyDocument, type TermValue } from '../lib/lease-terms.ts';
 import { logAccess } from '../lib/access-log.ts';
+import { recordReview } from '../lib/field-reviews.ts';
 import { followUpAlerts } from '../lib/lease-followups.ts';
 import { log } from '../lib/log.ts';
 import { downloadBytes, publicLogoUrl, sha256Hex, signedUrl } from '../lib/storage.ts';
@@ -508,7 +509,7 @@ router.delete('/:id/tasks/:taskId', requireRole('editor'), async (c) => {
   return c.json({ ok: true });
 });
 
-// PATCH /api/leases/:id/documents/:docId/abstract { field, value }
+// PATCH /api/leases/:id/documents/:docId/abstract { field, value, note? } (a correction also signs the field off)
 router.patch('/:id/documents/:docId/abstract', requireRole('editor'), async (c) => {
   const leaseId = c.req.param('id');
   await loadLease(c, leaseId);
@@ -534,6 +535,14 @@ router.patch('/:id/documents/:docId/abstract', requireRole('editor'), async (c) 
     org_id: doc.org_id, document_id: doc.id, lease_id: leaseId, field: field.key,
     old_value: oldValue, new_value: value, edited_by: c.get('user').id,
   }), 'record edit');
+  // A correction by an editor also signs the field off (audit trail: abstract_field_reviews), with the optional note.
+  if (field.key !== 'changes_made') {
+    const conf = (doc.abstract as { confidence?: Record<string, unknown> } | null)?.confidence?.[field.key];
+    await recordReview({
+      orgId: doc.org_id, documentId: doc.id, leaseId, field: field.key, action: 'corrected', value, previousValue: oldValue,
+      aiConfidence: typeof conf === 'number' ? conf : null, note: str(body.note), userId: c.get('user').id,
+    });
+  }
   await logAccess({ orgId: doc.org_id, userId: c.get('user').id, action: 'edit', leaseId, documentId: doc.id, details: { field: field.key, old_value: oldValue, new_value: value } });
   await recomputeLease(leaseId);
   return c.json({ document: { id: doc.id, abstract, changes_made: update.changes_made ?? doc.changes_made }, changed: true });

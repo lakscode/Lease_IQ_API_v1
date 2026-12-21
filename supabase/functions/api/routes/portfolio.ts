@@ -3,6 +3,7 @@
 //                          non-renewals and risk scores (scores are stored on leases.risk_score / risk_reasons)
 //   GET /expiring?months → leases ending within the period with renewal status and notice-by date
 //   GET /rent-roll.csv   → the rent roll as CSV
+//   GET /clauses         → clause benchmark: lease × feature matrix (lib/clause-benchmark.ts)
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { AppEnv } from '../lib/types.ts';
@@ -17,6 +18,7 @@ import {
   hasRenewalOption, loadPortfolioContext, marketRateFor, noticeBy, renewalStatus, scoreLease, type PortfolioContext,
 } from '../lib/analytics-risk.ts';
 import { log } from '../lib/log.ts';
+import { clauseBenchmark } from '../lib/clause-benchmark.ts';
 
 const router = new Hono<AppEnv>();
 router.use('*', withOrg);
@@ -253,5 +255,7 @@ async function rentRollCsv(c: Context<AppEnv>) {
 }
 
 router.get('/rent-roll.csv', rentRollCsv);
+
+router.get('/clauses', async (c) => c.json(await clauseBenchmark(c.get('orgId'))));
 
 export default router;

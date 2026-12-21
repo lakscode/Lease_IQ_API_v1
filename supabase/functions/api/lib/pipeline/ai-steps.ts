@@ -109,12 +109,20 @@ const FIELDS_SCHEMA = s.array(s.object({
   key: s.enum(EXTRACTED_FIELDS.map((f) => f.key)),
   value: s.string(),
   page: s.integer('Page where the value is stated'),
+  confidence: s.number('0 to 1: how sure you are of this value. 0.95+ only when the document states it plainly; lower when you inferred, ' +
+    'computed or combined it, the wording is ambiguous, the scan is hard to read, or several pages disagree'),
+  quote: s.string('The exact words on that page that state the value (at most about 200 characters)'),
 }), `One entry per field this document states; omit fields it does not state. Fields: ${FIELD_GUIDE}`);
 
-function fieldsRecord(entries: { key: string; value: string; page: number }[] | undefined): AbstractResult['fields'] {
+type FieldEntry = { key: string; value: string; page: number; confidence?: number; quote?: string };
+
+function fieldsRecord(entries: FieldEntry[] | undefined): AbstractResult['fields'] {
   const fields: AbstractResult['fields'] = {};
   for (const e of entries ?? []) {
-    if (!fields[e.key]) fields[e.key] = { value: e.value, page: e.page ?? null };
+    if (fields[e.key]) continue;
+    const conf = typeof e.confidence === 'number' && Number.isFinite(e.confidence) ? Math.min(1, Math.max(0, e.confidence)) : null;
+    const quote = typeof e.quote === 'string' && e.quote.trim() ? e.quote.trim().slice(0, 400) : null;
+    fields[e.key] = { value: e.value, page: e.page ?? null, confidence: conf, quote };
   }
   return fields;
 }
@@ -194,7 +202,7 @@ export async function abstractDocument(ctx: AiContext, input: DocumentInput, inf
     linking,
   ].filter(Boolean).join('\n\n');
 
-  const { data, provider, model } = await callAiJson<Omit<AbstractResult, 'fields' | 'ai'> & { fields: { key: string; value: string; page: number }[] }>(ctx, {
+  const { data, provider, model } = await callAiJson<Omit<AbstractResult, 'fields' | 'ai'> & { fields: FieldEntry[] }>(ctx, {
     system:
       'You are an expert commercial lease abstractor. Be precise: values must be supported by the document. Dates as YYYY-MM-DD, money and areas as plain numbers. ' +
       languageInstruction(locale),

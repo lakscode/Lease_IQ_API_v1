@@ -97,7 +97,8 @@ export interface ClauseResult {
 
 /** Result of the abstract step for one document (AI output or hand-made in tests). */
 export interface AbstractResult {
-  fields: Record<string, { value: string | number | null; page: number | null }>;
+  /** confidence (0..1) and the supporting quote are given by extractions since field review (migration 0620). */
+  fields: Record<string, { value: string | number | null; page: number | null; confidence?: number | null; quote?: string | null }>;
   summary: string | null;
   changes_made: string | null;
   effective_date: string | null;

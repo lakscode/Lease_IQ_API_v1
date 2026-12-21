@@ -28,6 +28,7 @@ import clientErrors from './routes/client-errors.ts';
 import logs from './routes/logs.ts';
 import clauses from './routes/clauses.ts';
 import fund from './routes/fund.ts';
+import fieldReviews from './routes/field-reviews.ts';
 import { log } from './lib/log.ts';
 import { recordRequest } from './lib/api-request-log.ts';
 import { rateLimit } from './lib/rate-limit.ts';
@@ -82,6 +83,7 @@ export function createApp() {
   api.route('/reports', reports);
   api.route('/imports', imports);
   api.route('/clauses', clauses);   // SVM clause prediction
+  api.route('/field-reviews', fieldReviews);   // sign-off of AI-extracted abstract fields
   api.route('/fund', fund);         // fund administration (+ routes/fund-transactions.ts)
   api.route('/client-errors', clientErrors);
   api.route('/logs', logs);         // /logs, /logs/api — check their own auth (super admin or LOGS_API_TOKEN)

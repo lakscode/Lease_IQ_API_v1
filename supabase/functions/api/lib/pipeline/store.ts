@@ -428,10 +428,15 @@ export async function replaceClauses(orgId: string, documentId: string, leaseId:
   return rows.length;
 }
 
-/** Turn the AI's fields into documents.abstract ({key: value, pages: {key: page}}). */
+/**
+ * Turn the AI's fields into documents.abstract: {key: value, pages: {key: page}, confidence: {key: 0..1},
+ * quotes: {key: text}}. confidence and quotes drive field review (lib/field-reviews.ts).
+ */
 export function buildAbstract(fields: AbstractResult['fields'], changesMade: string | null): Record<string, unknown> {
   const abstract: Record<string, unknown> = {};
   const pages: Record<string, number> = {};
+  const confidence: Record<string, number> = {};
+  const quotes: Record<string, string> = {};
   for (const f of ABSTRACT_FIELDS) {
     if (f.key === 'changes_made') continue;
     const entry = fields?.[f.key];
@@ -439,9 +444,13 @@ export function buildAbstract(fields: AbstractResult['fields'], changesMade: str
     if (value === null) continue;
     abstract[f.key] = value;
     if (entry?.page && Number.isInteger(entry.page)) pages[f.key] = entry.page;
+    if (typeof entry?.confidence === 'number') confidence[f.key] = Math.round(entry.confidence * 100) / 100;
+    if (entry?.quote) quotes[f.key] = entry.quote;
   }
   if (changesMade) abstract.changes_made = changesMade;
   abstract.pages = pages;
+  if (Object.keys(confidence).length) abstract.confidence = confidence;
+  if (Object.keys(quotes).length) abstract.quotes = quotes;
   return abstract;
 }
 
